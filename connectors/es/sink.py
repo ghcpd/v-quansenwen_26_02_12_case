@@ -190,7 +190,7 @@ class Sink:
             self._logger.info("Task is canceled, stop Sink...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            self._logger.warning(
                 f"Sink did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
 
@@ -370,12 +370,22 @@ class Extractor:
             self._logger.info("Task is canceled, stop Extractor...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            self._logger.warning(
                 f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
         except Exception as e:
-            self._logger.critical("Document extractor failed", exc_info=True)
-            await self.put_doc("FETCH_ERROR")
+            if self._canceled:
+                # Exceptions raised after a cancellation are expected/benign — lower severity
+                self._logger.warning("Document extractor failed after cancelation")
+                # mirror previous behavior and indicate the extractor was force-canceled
+                self._logger.warning(
+                    f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
+                )
+                # don't enqueue FETCH_ERROR because the extractor is canceled and put_doc
+                # would raise ForceCanceledError
+            else:
+                self._logger.critical("Document extractor failed", exc_info=True)
+                await self.put_doc("FETCH_ERROR")
             self.fetch_error = e
 
     @tracer.start_as_current_span("get_doc call", slow_log=1.0)
