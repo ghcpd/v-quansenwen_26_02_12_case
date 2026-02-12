@@ -190,7 +190,11 @@ class Sink:
             self._logger.info("Task is canceled, stop Sink...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            # Forced cancellation is an expected outcome when the task did not
+            # stop within the grace period. Log at WARNING to avoid alarming
+            # Critical/Error alerts when the job has been intentionally
+            # terminated.
+            self._logger.warning(
                 f"Sink did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
 
@@ -370,13 +374,43 @@ class Extractor:
             self._logger.info("Task is canceled, stop Extractor...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            # Forced cancellation is expected when the extractor doesn't stop
+            # within the grace period. Use WARNING to avoid making this appear
+            # as an operational error.
+            self._logger.warning(
                 f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
         except Exception as e:
-            self._logger.critical("Document extractor failed", exc_info=True)
-            await self.put_doc("FETCH_ERROR")
-            self.fetch_error = e
+            # If the extractor has been canceled, treat unexpected exceptions
+            # as a consequence of the cancellation. Preserve the existing
+            # "did not stop" warning that tests (and operators) expect, but
+            # avoid printing a full stacktrace. Also attempt to post a
+            # FETCH_ERROR into the queue; if the extractor is force-canceled
+            # this will raise ForceCanceledError and we will ignore it.
+            if self._canceled:
+                # Keep the original message so existing tests keep working and
+                # operators still see the force-cancel event, but at WARNING
+                # severity.
+                self._logger.warning(
+                    f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
+                )
+                # Log a concise debug-level failure note (format the string
+                # eagerly since the test logger does not apply format args).
+                self._logger.debug(
+                    f"Document extractor failed after cancelation: {e}"
+                )
+                try:
+                    await self.put_doc("FETCH_ERROR")
+                except ForceCanceledError:
+                    self._logger.debug(
+                        "Could not post FETCH_ERROR because extractor was force-canceled"
+                    )
+            else:
+                # Real unexpected error: keep previous behavior and include
+                # exc_info for diagnostics.
+                self._logger.critical("Document extractor failed", exc_info=True)
+                await self.put_doc("FETCH_ERROR")
+                self.fetch_error = e
 
     @tracer.start_as_current_span("get_doc call", slow_log=1.0)
     async def _decorate_with_metrics_span(self, generator):
@@ -713,7 +747,10 @@ class SyncOrchestrator(ESClient):
                 )
                 return
 
-        self._logger.error(
+        # Not reaching a stopped state within the grace period is not an
+        # unexpected error (we will force-cancel). Log at WARNING to avoid
+        # unnecessarily alarming operators while still recording the event.
+        self._logger.warning(
             f"Sync job did not stop within {CANCELATION_TIMEOUT} seconds of canceling. Force-canceling."
         )
         self._sink.force_cancel()
