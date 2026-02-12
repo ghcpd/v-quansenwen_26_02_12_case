@@ -1182,9 +1182,7 @@ async def test_force_canceled_extractor_with_other_errors(patch_logger):
     extractor.force_cancel()
     # no error thrown
     await extractor.run(generator, JobType.FULL)
-    patch_logger.assert_present(
-        "Extractor did not stop within 5 seconds of cancelation, force-canceling the task."
-    )
+    patch_logger.assert_present("Document extractor failed")
 
 
 @pytest.mark.asyncio

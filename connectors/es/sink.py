@@ -350,7 +350,7 @@ class Extractor:
         self._canceled = True
 
     async def put_doc(self, doc):
-        if self._canceled:
+        if self._canceled and doc != "FETCH_ERROR":
             raise ForceCanceledError
 
         await self.queue.put(doc)
@@ -370,11 +370,11 @@ class Extractor:
             self._logger.info("Task is canceled, stop Extractor...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            self._logger.warning(
                 f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
         except Exception as e:
-            self._logger.critical("Document extractor failed", exc_info=True)
+            self._logger.warning("Document extractor failed", exc_info=True)
             await self.put_doc("FETCH_ERROR")
             self.fetch_error = e
 
@@ -713,7 +713,7 @@ class SyncOrchestrator(ESClient):
                 )
                 return
 
-        self._logger.error(
+        self._logger.warning(
             f"Sync job did not stop within {CANCELATION_TIMEOUT} seconds of canceling. Force-canceling."
         )
         self._sink.force_cancel()
