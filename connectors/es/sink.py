@@ -190,7 +190,7 @@ class Sink:
             self._logger.info("Task is canceled, stop Sink...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            self._logger.warning(
                 f"Sink did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
 
@@ -370,12 +370,20 @@ class Extractor:
             self._logger.info("Task is canceled, stop Extractor...")
             raise
         except ForceCanceledError:
-            self._logger.error(
+            self._logger.warning(
                 f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
             )
         except Exception as e:
-            self._logger.critical("Document extractor failed", exc_info=True)
-            await self.put_doc("FETCH_ERROR")
+            if self._canceled:
+                self._logger.warning(
+                    f"Extractor did not stop within {CANCELATION_TIMEOUT} seconds of cancelation, force-canceling the task."
+                )
+            else:
+                self._logger.warning("Document extractor failed", exc_info=True)
+            try:
+                await self.put_doc("FETCH_ERROR")
+            except ForceCanceledError:
+                pass
             self.fetch_error = e
 
     @tracer.start_as_current_span("get_doc call", slow_log=1.0)
@@ -713,7 +721,7 @@ class SyncOrchestrator(ESClient):
                 )
                 return
 
-        self._logger.error(
+        self._logger.warning(
             f"Sync job did not stop within {CANCELATION_TIMEOUT} seconds of canceling. Force-canceling."
         )
         self._sink.force_cancel()
