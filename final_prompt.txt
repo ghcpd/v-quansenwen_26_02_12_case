@@ -1,0 +1,40 @@
+When testing job cancelation, one time I observed this in the logs:
+
+Logs with error and stacktrace
+```
+[FMWK][20:08:18][ERROR] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync job did not stop within 5 seconds of canceling. Force-canceling.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Job reporting task is stopped.
+[FMWK][20:08:18][INFO] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync ended with status canceled -- created: 487 | updated: 0 | deleted: 0 (took 225 seconds)
+[FMWK][20:08:18][DEBUG] Sleep canceled
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [get_doc call] 487-_decorate_with_metrics_span took 13.126895189285278 seconds.
+[FMWK][20:08:18][CRITICAL] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Document extractor failed
+```
+
+At the time, the connector in question (Sharepoint Online) was being throttled, and so my working theory is that we hit this edge case when our connector is sleeping for too long between retries and doesn't respond to the 5-second grace period to shut down gracefully.
+
+In particular, I'm concerned that the lines like:
+
+```
+[FMWK][20:08:18][ERROR] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync job did not stop within 5 seconds of canceling. Force-canceling.
+...
+[FMWK][20:08:18][CRITICAL] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Document extractor failed
+Traceback (most recent call last):
+```
+
+are too alarming, and should be at WARN or maybe even at INFO/DEBUG. The resulting behavior was what I wanted after all - the job was canceled, and the sync job ended up in the correct (`canceled`) state.
+
+### To Reproduce
+Unclear, but maybe:
+
+1. create an SPO connector
+2. kick off a long-running sync that's likely to be throttled
+3. when you see evidence of throttling happening, quickly cancel the sync
+4. hopefully observe these errors
+
+## Expected behavior
+The job should be canceled and the logs should not indicate there were any "errors" - even if the cancelation was "forced."
+
+Do not modify or add new test cases, and make sure all tests pass.
