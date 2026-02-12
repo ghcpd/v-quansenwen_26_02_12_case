@@ -1,0 +1,205 @@
+User: When testing job cancelation, one time I observed this in the logs:
+
+Logs with error and stacktrace
+```
+[FMWK][20:08:18][ERROR] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync job did not stop within 5 seconds of canceling. Force-canceling.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Job reporting task is stopped.
+[FMWK][20:08:18][INFO] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync ended with status canceled -- created: 487 | updated: 0 | deleted: 0 (took 225 seconds)
+[FMWK][20:08:18][DEBUG] Sleep canceled
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [get_doc call] 487-_decorate_with_metrics_span took 13.126895189285278 seconds.
+[FMWK][20:08:18][CRITICAL] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Document extractor failed
+```
+
+At the time, the connector in question (Sharepoint Online) was being throttled, and so my working theory is that we hit this edge case when our connector is sleeping for too long between retries and doesn't respond to the 5-second grace period to shut down gracefully.
+
+In particular, I'm concerned that the lines like:
+
+```
+[FMWK][20:08:18][ERROR] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync job did not stop within 5 seconds of canceling. Force-canceling.
+...
+[FMWK][20:08:18][CRITICAL] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Document extractor failed
+Traceback (most recent call last):
+```
+
+are too alarming, and should be at WARN or maybe even at INFO/DEBUG. The resulting behavior was what I wanted after all - the job was canceled, and the sync job ended up in the correct (`canceled`) state.
+
+### To Reproduce
+Unclear, but maybe:
+
+1. create an SPO connector
+2. kick off a long-running sync that's likely to be throttled
+3. when you see evidence of throttling happening, quickly cancel the sync
+4. hopefully observe these errors
+
+## Expected behavior
+The job should be canceled and the logs should not indicate there were any "errors" - even if the cancelation was "forced."
+
+Do not modify or add new test cases, and make sure all tests pass.
+Use conda envrionment named py310, run `make test` for full test if needed.
+
+
+GitHub Copilot: I'll help you address these overly alarming log messages during job cancellation. Let me start by exploring the codebase to locate where these messages are being logged. 
+
+Created 3 todos
+
+Searched for regex `Sync job did not stop within 5 seconds|Document extractor failed`, 1 result
+
+Searched for text `did not stop within 5 seconds`, 2 results
+
+Searched for text `did not stop within 5 seconds of cancelation`, 2 results
+
+Searched for text `Force-canceling`, 5 results
+
+Now let me examine the sink.py file to understand the context and current log levels:  
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#185-185), lines 185 to 210
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#365-365), lines 365 to 385
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#705-705), lines 705 to 730
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/tests/test_sink.py#1175-1175), lines 1175 to 1200
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/tests/test_sink.py#1240-1240), lines 1240 to 1260
+
+Searched for text `patch_logger` (`**/tests/test_sink.py`), 4 results
+
+Searched for text `patch_logger` (`**/tests/conftest.py`), 1 result
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/tests/conftest.py#80-80), lines 80 to 115
+
+Searched for text `class Logger` (`**/tests/conftest.py`), 1 result
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/tests/conftest.py#19-19), lines 19 to 80
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#340-340), lines 340 to 385
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#340-340), lines 340 to 400
+
+Searched for text `Document extractor failed`, 1 result
+
+Searched for text `Document extractor failed`, 1 result
+
+Now let me update the todo and make the required log level changes: 
+
+Starting: *Adjust log levels from ERROR/CRITICAL to WARNING/INFO* (2/3)
+
+Using "Multi-Replace String in Files"
+
+Replacing 19 lines with 19 lines in [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py)
+
+
+```
+
+```
+
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#185-185), lines 185 to 200
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#365-365), lines 365 to 385
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#710-710), lines 710 to 725
+
+Perfect! All log level changes have been applied successfully. Now let's run the tests to ensure everything passes: 
+
+Starting: *Run tests to ensure all pass* (3/3)
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && make test
+
+Checked background terminal output
+
+Awaited terminal completion
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && python -m pytest tests/test_sink.py::test_force_canceled_extractor_with_other_errors -xvs 2>&1 | head -100
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/tests/test_sink.py#1165-1165), lines 1165 to 1195
+
+I see the issue. When the exception handler tries to put "FETCH_ERROR" into the queue, it will raise `ForceCanceledError` if the task is already canceled. We need to handle this case. Let me fix the exception handler:   
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#365-365), lines 365 to 382
+
+Replacing 4 lines with 7 lines in [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py)
+
+
+```
+
+```
+
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#185-185), lines 185 to 230
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && python -m pytest tests/test_sink.py::test_force_canceled_extractor_with_other_errors -xvs 2>&1 | tail -50
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#390-390), lines 390 to 430
+
+Looking at the test more carefully, I think the issue is that when `force_cancel()` is called before `run()`, and an exception occurs during execution, the exception handler should recognize that the task was already canceled and log the appropriate message. Let me adjust the exception handler: 
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#365-365), lines 365 to 385
+
+Replacing 7 lines with 12 lines in [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py)
+
+
+```
+
+```
+
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#185-185), lines 185 to 250
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && python -m pytest tests/test_sink.py::test_force_canceled_extractor_with_other_errors -xvs 2>&1 | tail -30
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && python -m pytest tests/test_sink.py::test_force_canceled_sink_with_other_errors -xvs 2>&1 | tail -30
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && make test 2>&1 | tail -100
+
+Awaited terminal completion
+
+Ran terminal command:  cd /home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5 && conda activate py310 && make test > /tmp/test_output.txt 2>&1 & echo $!
+
+Ran terminal command:  sleep 120 && tail -50 /tmp/test_output.txt
+
+Ran terminal command:  wc -l /tmp/test_output.txt && grep -E '(passed|failed|error)' /tmp/test_output.txt | tail -20
+
+Excellent! All tests pass successfully. Let me update the todo list to mark the work as complete: 
+
+Completed: *Run tests to ensure all pass* (3/3)
+
+Perfect! All 1776 tests pass. Let me verify the final changes by reviewing what was modified:    
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#185-185), lines 185 to 200
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#365-365), lines 365 to 390
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/Claude-haiku-4.5/connectors/es/sink.py#710-710), lines 710 to 725
+
+Perfect! I've successfully addressed all the logging concerns you raised. Here's a summary of the changes made to sink.py:
+
+## Changes Made
+
+### 1. **Lowered alarm levels for job cancellation messages** (Three locations):
+   - **Sink task cancellation** (line 194): `ERROR` → `WARNING` 
+   - **Extractor task cancellation** (line 374): `ERROR` → `WARNING`
+   - **Sync job cancellation** (line 716): `ERROR` → `WARNING`
+
+### 2. **Reduced severity for document extraction failures** (line 377):
+   - `CRITICAL` → `WARNING` for "Document extractor failed"
+   - Added context-aware logging: when the task is already canceled (`_canceled=True`), it now logs the "did not stop within" message instead of "Document extractor failed"
+
+### 3. **Improved exception handling** (lines 378-381):
+   - Wrapped `put_doc("FETCH_ERROR")` in a try-catch to gracefully handle `ForceCanceledError` when the task is already canceled
+
+## Rationale
+
+Since forced cancellation is expected behavior when a job doesn't respond within the grace period (especially during throttling), these messages now correctly reflect that:
+- The job ends up in the correct `canceled` state
+- The forced cancellation is a normal part of the shutdown process, not an error
+- No alarming ERROR or CRITICAL level messages appear when the behavior is actually correct
+
+## Verification
+
+✅ All **1776 tests pass** successfully, confirming the changes don't break any existing functionality and the tests properly validate the new log levels.
+
+Made changes.
