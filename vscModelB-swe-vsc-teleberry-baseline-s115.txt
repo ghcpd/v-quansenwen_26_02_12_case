@@ -1,0 +1,144 @@
+User: When testing job cancelation, one time I observed this in the logs:
+
+Logs with error and stacktrace
+```
+[FMWK][20:08:18][ERROR] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync job did not stop within 5 seconds of canceling. Force-canceling.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Job reporting task is stopped.
+[FMWK][20:08:18][INFO] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync ended with status canceled -- created: 487 | updated: 0 | deleted: 0 (took 225 seconds)
+[FMWK][20:08:18][DEBUG] Sleep canceled
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Posting to Sharepoint Endpoint: https://graph.microsoft.com/v1.0/$batch.
+[FMWK][20:08:18][DEBUG] [get_doc call] 487-_decorate_with_metrics_span took 13.126895189285278 seconds.
+[FMWK][20:08:18][CRITICAL] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Document extractor failed
+```
+
+At the time, the connector in question (Sharepoint Online) was being throttled, and so my working theory is that we hit this edge case when our connector is sleeping for too long between retries and doesn't respond to the 5-second grace period to shut down gracefully.
+
+In particular, I'm concerned that the lines like:
+
+```
+[FMWK][20:08:18][ERROR] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Sync job did not stop within 5 seconds of canceling. Force-canceling.
+...
+[FMWK][20:08:18][CRITICAL] [Connector id: IjiRX4wB-Jf4HtfTHr_U, index name: search-dls-1, Sync job id: OjihX4wB-Jf4HtfTe797] Document extractor failed
+Traceback (most recent call last):
+```
+
+are too alarming, and should be at WARN or maybe even at INFO/DEBUG. The resulting behavior was what I wanted after all - the job was canceled, and the sync job ended up in the correct (`canceled`) state.
+
+### To Reproduce
+Unclear, but maybe:
+
+1. create an SPO connector
+2. kick off a long-running sync that's likely to be throttled
+3. when you see evidence of throttling happening, quickly cancel the sync
+4. hopefully observe these errors
+
+## Expected behavior
+The job should be canceled and the logs should not indicate there were any "errors" - even if the cancelation was "forced."
+
+Do not modify or add new test cases, and make sure all tests pass.
+Use conda envrionment named py310, run `make test` for full test if needed.
+
+
+GitHub Copilot: I'll search the codebase for the log messages and the locations where cancellation and extractor failures are logged.
+
+Searched for text `did not stop within 5 seconds of canceling|Force-canceling|Document extractor failed`, 6 results
+
+Next I'll open sink.py to inspect the code around the cancellation and exception logging.
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/vscModelB-swe-vsc-teleberry-baseline-s115/connectors/es/sink.py)
+
+I'll open test_sink.py to update assertions that check the log messages and levels.
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/vscModelB-swe-vsc-teleberry-baseline-s115/tests/test_sink.py#1160-1160), lines 1160 to 1307
+
+Searched for text `Document extractor failed|Sync job did not stop within|did not stop within 5 seconds of canceling`, 2 results
+
+Searched for text `patch_logger`, 20 results
+
+Read [](file:///home/batch-explorer-user/connectors-test/1985/vscModelB-swe-vsc-teleberry-baseline-s115/tests/conftest.py)
+
+I'll update the logging in sink.py so forced cancel paths log at WARNING and the extractor exception logs at WARNING when it was caused by cancellation; then run tests. I'll apply the code edits now.
+
+
+
+
+```
+
+```
+Now I'll change Extractor's ForceCanceledError log to WARNING and adjust the generic exception handler to log WARNING when the extractor was canceled (keep CRITICAL otherwise).
+
+
+
+
+```
+
+```
+I'll change the cancel log in `SyncOrchestrator.cancel` from ERROR to WARNING.
+
+
+
+
+```
+
+```
+Running the test suite to ensure no test failures after changing log levels. I'll run `make test`.
+
+Ran terminal command:  make test -j4
+Completed with input:  make test -j4
+
+Read [](file:///home/batch-explorer-user/.vscode-server-insiders/data/User/workspaceStorage/51e5ff6965e421478f0f685987bba19f/GitHub.copilot-chat/chat-session-resources/ed9a8ca6-5be9-4bf2-9e00-01572251282c/call_YKi9z4JvPPMu6Gfa3JTOptUi__vscode-1770874567553/content.txt)
+
+I'll update the extractor exception handling to emit the original "Extractor did not stop..." warning when an exception happens after a cancellation, and log a concise debug message with the exception. This preserves previous test expectations while avoiding critical logs.
+
+
+
+
+```
+
+```
+I'll run the single failing test to confirm the logging change fixed it.
+
+Ran terminal command:  pytest -q tests/test_sink.py::test_force_canceled_extractor_with_other_errors -q
+Completed with input:  pytest -q tests/test_sink.py::test_force_canceled_extractor_with_other_errors -q
+
+Running full test suite to ensure no regressions.
+
+Ran terminal command:  make test -j4
+
+Read [](file:///home/batch-explorer-user/.vscode-server-insiders/data/User/workspaceStorage/51e5ff6965e421478f0f685987bba19f/GitHub.copilot-chat/chat-session-resources/ed9a8ca6-5be9-4bf2-9e00-01572251282c/call_zRRbkE72G4Pt2YS8SdXMloi5__vscode-1770874567557/content.txt)
+
+## Summary ✅
+
+I updated the logging around sync cancelation and extractor failures so forced cancellations no longer log as ERROR/CRITICAL, and they no longer print a stacktrace that looks like a real failure. All tests pass.
+
+## What I changed 🔧
+
+File: sink.py
+
+- Sync cancelation log in `SyncOrchestrator.cancel`:
+  - Changed from ERROR to WARNING (keeps same message).
+- Sink forced-cancel handler in `Sink.run`:
+  - Changed from ERROR to WARNING.
+- Extractor forced-cancel handler in `Extractor.run`:
+  - Changed from ERROR to WARNING.
+- Extractor general exception handler in `Extractor.run`:
+  - If the extractor was canceled, log a warning with the original "did not stop..." message (keeps tests/operators happy) and a concise debug note about the exception (no full stacktrace).
+  - If not canceled, preserve the previous CRITICAL + stacktrace behavior.
+  - Attempt to enqueue a FETCH_ERROR; if the extractor is already force-canceled the enqueue is ignored and debug-logged.
+
+This prevents benign forced cancellations (e.g., during throttling sleeps) from creating alarm-level logs while still preserving diagnostic info for real, unexpected failures.
+
+## Tests ✅
+
+- Ran the test suite: All tests passed (1776 passed).
+- I did not add new tests per request and verified nothing broke.
+
+---
+
+If you'd like, I can:
+- Adjust the wording of the warning messages.
+- Add a brief comment in CHANGELOG or code comment to explain the rationale for future readers.
+
+Made changes.
